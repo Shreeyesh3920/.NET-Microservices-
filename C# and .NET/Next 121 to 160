@@ -1,0 +1,640 @@
+## Part 4 — ASP.NET Core Pipeline, DI and Web API (Questions 121–160)
+
+> Simple Hinglish explanations with practical ASP.NET Core examples. Focus: request flow, middleware order, service lifetimes, HTTP clients, API behaviour and production design.
+
+---
+
+### 121. Explain the complete ASP.NET Core request lifecycle.
+
+ASP.NET Core request lifecycle ko roughly is flow mein samjho:
+
+1. **Request arrives:** Browser/client HTTP request Kestrel web server tak bhejta hai.
+2. **Host + server:** ASP.NET Core host application ko start karta hai; Kestrel request receive karta hai aur `HttpContext` create hota hai.
+3. **Middleware pipeline:** Registered middleware order mein execute hota hai—exception handling, HTTPS redirection, routing, authentication, authorization, endpoint execution, etc.
+4. **Endpoint selection:** Routing URL + HTTP method ke basis par endpoint select karta hai.
+5. **Endpoint execution:** Controller action ya Minimal API handler execute hota hai. Model binding, validation, filters (MVC controllers mein), DI services aur business logic involved ho sakte hain.
+6. **Response:** Result formatter/HTTP response generate karta hai. Response middleware chain se reverse direction mein unwind hota hai aur client ko bheja jata hai.
+
+**Interview example:** `GET /api/products/10` par routing `ProductsController.Get(10)` select karegi, authentication/authorization checks honge, controller service call karega, aur JSON response return hoga.
+
+**Important:** Exact pipeline aapke `Program.cs` registration order par depend karti hai. Middleware ke baad MVC filters execute hote hain; filters middleware ka replacement nahi hain.
+
+---
+
+### 122. What is middleware?
+
+Middleware ASP.NET Core request-processing pipeline ka component hai. Ye incoming `HttpContext` read/modify kar sakta hai, response modify kar sakta hai, aur next middleware ko call kar sakta hai.
+
+```csharp
+app.Use(async (context, next) =>
+{
+    Console.WriteLine("Before next");
+    await next();
+    Console.WriteLine("After next");
+});
+```
+
+Typical middleware: exception handling, HTTPS redirection, static files, routing, authentication, authorization, CORS and rate limiting.
+
+**Simple analogy:** Pipeline ek chain hai. Request chain mein aage jaati hai; response wapas aate waqt pehle middleware ke after-next code se pass hota hai.
+
+---
+
+### 123. How does middleware execute internally?
+
+Middleware internally ek delegate chain ki tarah compose hota hai. Har middleware ko `RequestDelegate next` milta hai. Jab middleware `await next(context)` call karta hai, control next component ko transfer hota hai. Next component complete hone ke baad control current middleware mein wapas aata hai.
+
+```csharp
+app.Use(async (ctx, next) =>
+{
+    Console.WriteLine("A - request");
+    await next();
+    Console.WriteLine("A - response");
+});
+
+app.Run(ctx => ctx.Response.WriteAsync("Hello"));
+```
+
+Output order: `A - request`, phir endpoint response, phir `A - response`.
+
+Agar middleware `next()` call nahi karta, pipeline wahi stop ho jaati hai—isse short-circuiting kehte hain.
+
+---
+
+### 124. What is the difference between Use, Run and Map?
+
+- **`Use`:** Middleware add karta hai; `next()` call karke pipeline continue kar sakta hai.
+- **`Run`:** Terminal middleware add karta hai; is delegate ko `next` nahi milta, so normally pipeline end karta hai.
+- **`Map`:** Request path ke basis par pipeline branch karta hai.
+
+```csharp
+app.Use(async (ctx, next) =>
+{
+    Console.WriteLine("Before");
+    await next();
+});
+
+app.Map("/health", health =>
+{
+    health.Run(ctx => ctx.Response.WriteAsync("Healthy"));
+});
+
+app.Run(ctx => ctx.Response.WriteAsync("Main endpoint"));
+```
+
+`/health` branch alag execute hoti hai. `Map` route mapping jaisa lag sakta hai, lekin ye middleware pipeline branching hai; endpoint routing ka `MapGet`/`MapControllers` alag API hai.
+
+---
+
+### 125. What is middleware short-circuiting?
+
+Middleware short-circuiting tab hoti hai jab current middleware `next()` invoke nahi karta. Iska matlab request subsequent middleware/endpoints tak nahi jaati.
+
+```csharp
+app.Use(async (ctx, next) =>
+{
+    if (!ctx.Request.Headers.ContainsKey("X-Client"))
+    {
+        ctx.Response.StatusCode = 400;
+        await ctx.Response.WriteAsync("Missing client header");
+        return; // short-circuit
+    }
+
+    await next();
+});
+```
+
+Ye auth rejection, cached response, static file serving ya invalid request handling mein useful hai. Dhyan rahe: agar middleware response khud generate kar raha hai, toh correct status code/body/headers set karne ki responsibility bhi uski hai.
+
+---
+
+### 126. Why does middleware ordering matter?
+
+Middleware ordering important hai kyunki har middleware ko wahi request state dikhti hai jo previous middleware ne prepare ki hai. Kuch middleware ko doosre middleware ka output chahiye.
+
+Typical ordering ka simplified example:
+
+```csharp
+app.UseExceptionHandler("/error");
+app.UseHttpsRedirection();
+app.UseRouting();
+app.UseCors();
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapControllers();
+```
+
+- Exception handler ko early rakho taaki later middleware ke unhandled exceptions catch kar sake.
+- Authentication ko authorization se pehle rakho, kyunki authorization ko authenticated user/claims chahiye.
+- Routing ke baad endpoint metadata par dependent middleware configure karo.
+
+Exact order app features ke hisaab se adjust hota hai; blindly copy-paste nahi karna.
+
+---
+
+### 127. What happens if exception-handling middleware is registered after authentication middleware?
+
+Agar exception-handling middleware authentication ke baad register hai, toh authentication middleware ke execution ke dauran throw hua exception us later middleware tak pahunch hi nahi sakta. Isliye woh catch nahi hoga.
+
+Pipeline request direction mein top-to-bottom chalti hai. Exception handler ko generally early register karte hain:
+
+```csharp
+app.UseExceptionHandler();
+app.UseAuthentication();
+app.UseAuthorization();
+```
+
+Is tarah downstream middleware aur endpoint ke unhandled exceptions exception handler observe kar sakta hai. Exception handler khud bhi fail ho sakta hai, isliye fallback logging/hosting-level diagnostics useful hain.
+
+---
+
+### 128. What is dependency injection?
+
+Dependency Injection (DI) ek design technique hai jahan class apni dependencies khud `new` karke create nahi karti; woh dependencies constructor/parameter ke through receive karti hai. Container objects create aur unki lifetime manage karta hai.
+
+```csharp
+public class ProductService
+{
+    private readonly IProductRepository _repository;
+
+    public ProductService(IProductRepository repository)
+        => _repository = repository;
+}
+```
+
+Registration:
+```csharp
+builder.Services.AddScoped<IProductRepository, ProductRepository>();
+builder.Services.AddScoped<ProductService>();
+```
+
+Benefit: loose coupling, testing mein mocks/fakes inject karna easy, implementation replace karna easy. DI container ka matlab service locator use karna nahi; constructor injection usually clearer hai.
+
+---
+
+### 129. Explain Transient, Scoped and Singleton lifetimes.
+
+Built-in DI ke 3 common lifetimes:
+
+- **Transient:** Har resolution par naya instance. Lightweight, stateless helpers ke liye.
+- **Scoped:** Ek DI scope mein same instance. ASP.NET Core web app mein normally ek HTTP request ek scope hoti hai. `DbContext` commonly scoped hota hai.
+- **Singleton:** Application/container lifetime mein ek instance; all requests share karte hain.
+
+```csharp
+services.AddTransient<IFormatter, Formatter>();
+services.AddScoped<IOrderService, OrderService>();
+services.AddSingleton<IClock, SystemClock>();
+```
+
+Singleton thread-safe hona chahiye agar multiple requests concurrently use karte hain. Scoped service ko singleton mein directly capture nahi karna chahiye.
+
+---
+
+### 130. What happens when a Singleton depends on a Scoped service?
+
+Agar Singleton constructor mein Scoped service inject karta hai, toh scoped instance singleton ke saath capture ho sakta hai. Isse scoped object expected request/scope lifetime se zyada live rehta hai aur requests ke beech state leak ho sakti hai. Development environment mein scope validation is issue ko detect kar sakti hai.
+
+**Example:** Singleton `ReportWorker` directly `AppDbContext` inject karta hai. DbContext scoped hai, lekin worker app lifetime tak usi context ko hold karega—wrong lifetime and potential concurrency issues.
+
+**Fix:** Singleton mein `IServiceScopeFactory` inject karo; har operation ke liye scope create karo aur scoped dependency resolve karo.
+
+---
+
+### 131. What is a captive dependency?
+
+Captive dependency tab hoti hai jab longer-lived service shorter-lived dependency ko apne andar capture karke uski lifetime unintentionally extend kar deti hai.
+
+Example: Singleton -> Scoped `DbContext`. Scoped service request end par dispose honi chahiye, lekin singleton usse hold kar raha hai.
+
+Problems: stale state, cross-request data leakage, disposed object access, thread-safety issues. Fix: correct lifetimes choose karo, singleton se per-operation scope create karo, ya dependency ko stateless/thread-safe design karo. Sirf registration error suppress karna solution nahi.
+
+---
+
+### 132. How does the built-in .NET DI container resolve dependencies?
+
+Built-in .NET DI container registrations ko service type aur implementation/factory ke saath store karta hai. Jab constructor injection se service resolve hoti hai, container constructor inspect karta hai, required parameters recursively resolve karta hai, phir object create karta hai. Lifetime ke according instance reuse/cache hota hai.
+
+```csharp
+services.AddScoped<IEmailSender, SmtpEmailSender>();
+services.AddScoped<NotificationService>();
+```
+
+`NotificationService` resolve karne par container uske constructor mein `IEmailSender` resolve karega.
+
+Circular dependency, missing registration, ambiguous constructor ya invalid lifetime graph resolution failure cause kar sakte hain. DI container registration order and lifetime rules samajhna important hai.
+
+---
+
+### 133. What happens if multiple implementations of the same interface are registered?
+
+Same interface ke multiple implementations register kar sakte ho:
+
+```csharp
+services.AddScoped<INotifier, EmailNotifier>();
+services.AddScoped<INotifier, SmsNotifier>();
+```
+
+- `INotifier` single resolve karoge toh normal built-in container mein last registration return hoti hai.
+- `IEnumerable<INotifier>` inject karoge toh all registrations order mein milti hain.
+
+Specific implementation choose karne ke liye keyed services (.NET 8+) use kar sakte ho, ya explicit factory/strategy resolver. Multiple registrations ke case mein silently last one par depend karna bugs create kar sakta hai.
+
+---
+
+### 134. What is IServiceScope?
+
+`IServiceScope` ek lifetime boundary hai. Scope ke andar resolve hue scoped services same scope mein reuse hote hain aur scope dispose hone par container unhe dispose karta hai.
+
+```csharp
+using var scope = serviceProvider.CreateScope();
+var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+// use db; scope end par dispose
+```
+
+ASP.NET Core request pipeline automatically request scope manage karti hai. Background worker ya console process mein jab scoped dependency chahiye, manually scope create karna pad sakta hai.
+
+---
+
+### 135. How do you resolve scoped services inside a BackgroundService?
+
+`BackgroundService` normally singleton lifetime mein register hota hai, isliye uske constructor mein scoped `DbContext` directly inject mat karo. `IServiceScopeFactory` inject karo aur har work item/iteration ke liye scope create karo.
+
+```csharp
+public sealed class CleanupWorker(IServiceScopeFactory scopeFactory)
+    : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var service = scope.ServiceProvider
+                .GetRequiredService<ICleanupService>();
+
+            await service.RunAsync(stoppingToken);
+            await Task.Delay(TimeSpan.FromMinutes(1), stoppingToken);
+        }
+    }
+}
+```
+
+Scope dispose hone par scoped dependencies clean up hongi. Long-running loop mein per-iteration scope useful hai.
+
+---
+
+### 136. What is IHttpClientFactory?
+
+`IHttpClientFactory` .NET ka factory abstraction hai jo configured `HttpClient` instances create karta hai aur underlying `HttpMessageHandler` pooling/lifetime manage karta hai.
+
+```csharp
+services.AddHttpClient<UserServiceClient>(client =>
+{
+    client.BaseAddress = new Uri("https://users.internal");
+    client.Timeout = TimeSpan.FromSeconds(10);
+});
+```
+
+Benefits: handler reuse, DNS refresh handling through handler rotation, centralized configuration, logging/DelegatingHandler integration, named/typed clients.
+
+Typed client (`UserServiceClient`) endpoint-specific HTTP logic ko encapsulate kar sakta hai. Client ko create karna cheap hai; factory handler lifecycle manage karti hai.
+
+---
+
+### 137. Why is creating a new HttpClient for every request problematic?
+
+Har request par manually `new HttpClient()` banana problematic ho sakta hai kyunki har HttpClient apna underlying handler/resources create kar sakta hai. Repeated disposal/creation sockets aur TCP connection lifecycle par pressure daal sakti hai; connection pools effectively reuse nahi hote.
+
+Better: long-lived HttpClient with `SocketsHttpHandler.PooledConnectionLifetime` configure karo, ya `IHttpClientFactory` use karo.
+
+Important nuance: `HttpClient` ko per request create karna aur `IHttpClientFactory.CreateClient()` per request call karna same nahi. Factory-created clients short-lived ho sakte hain, while underlying handlers pooled hote hain.
+
+---
+
+### 138. What is socket exhaustion?
+
+Socket exhaustion tab hota hai jab application bahut saare outbound connections/sockets create karke available ephemeral ports/socket resources consume kar leti hai. TCP connections close hone ke baad bhi TIME_WAIT state mein kuch time reh sakte hain.
+
+Common trigger: har outbound API call par fresh HttpClient/handler create karna. Symptoms: connection failures, timeouts, inability to establish outbound connections.
+
+Fix: HttpClient reuse or IHttpClientFactory; set sensible connection lifetime/timeouts; limit concurrency; monitor outbound connection count. Also avoid creating unbounded connections to a single downstream service.
+
+---
+
+### 139. How does IHttpClientFactory manage HttpMessageHandler lifetimes?
+
+`IHttpClientFactory` `HttpMessageHandler` instances ko pool karta hai. Factory-created `HttpClient` instance dispose ho sakta hai, lekin underlying handler immediately destroy nahi hota; factory configured handler lifetime tak reuse kar sakti hai. Handler rotate hone se DNS changes eventually pick up ho sakte hain.
+
+`SetHandlerLifetime(...)` se handler lifetime configure kar sakte ho. Cookies use karte waqt pooled handlers ke saath `CookieContainer` sharing/loss implications samajhna zaroori hai.
+
+Key distinction: HttpClient lifetime aur HttpMessageHandler lifetime alag hain.
+
+---
+
+### 140. What is the Options pattern?
+
+Options pattern strongly typed configuration ko classes ke through access karne ka standard approach hai. Configuration section ko POCO/class se bind karte ho aur DI se options inject karte ho.
+
+```csharp
+public class EmailOptions
+{
+    public string Host { get; set; } = "";
+    public int Port { get; set; }
+}
+
+builder.Services.Configure<EmailOptions>(
+    builder.Configuration.GetSection("Email"));
+```
+
+Consumer `IOptions<EmailOptions>` inject kar sakta hai. Benefit: typed access, central configuration, validation support (`ValidateDataAnnotations`, `ValidateOnStart`) aur testability. Secrets ko source code mein hardcode nahi karna.
+
+---
+
+### 141. Difference between IOptions, IOptionsSnapshot and IOptionsMonitor.
+
+- **`IOptions<T>`:** Simple options access; value generally once evaluated/cached for app lifetime. Reload changes automatically observe karne ke liye intended nahi.
+- **`IOptionsSnapshot<T>`:** Scoped service; per-scope snapshot. Web request mein next request updated config dekh sakti hai. Singleton mein inject nahi kar sakte because it's scoped.
+- **`IOptionsMonitor<T>`:** Singleton-friendly; current value access kar sakte ho aur change notifications subscribe kar sakte ho.
+
+Use case: stable app config ke liye `IOptions`; request-specific refreshed snapshot ke liye `IOptionsSnapshot`; live reload/listener requirement ke liye `IOptionsMonitor`.
+
+---
+
+### 142. How does configuration loading work in ASP.NET Core?
+
+ASP.NET Core configuration multiple providers se values load karta hai. Default builder commonly appsettings JSON files, environment-specific JSON, User Secrets (development), environment variables aur command-line arguments configure karta hai. Later/higher-priority providers earlier values override kar sakte hain.
+
+```csharp
+var connection = builder.Configuration.GetConnectionString("Default");
+```
+
+Custom providers (Azure Key Vault, etc.) bhi add kar sakte ho. Environment variables nested keys ke liye commonly `__` separator use karte hain, e.g. `Email__Host`.
+
+Production secrets ko committed `appsettings.json` mein store mat karo; secret store/environment-based secure configuration use karo.
+
+---
+
+### 143. What is the difference between Minimal APIs and Controllers?
+
+**Controllers** MVC/Web API framework ka structured approach hai: controller classes, attributes, filters, model binding/validation, conventions and action results. Large APIs aur teams ke liye organised structure provide karta hai.
+
+**Minimal APIs** endpoint handlers ko directly map karte hain:
+
+```csharp
+app.MapGet("/products/{id:int}",
+    async (int id, IProductService service) =>
+        await service.GetByIdAsync(id));
+```
+
+Minimal APIs less ceremony aur small services/microservices ke liye useful. Controllers richer MVC conventions, filters and established patterns provide karte hain. Dono ASP.NET Core par run karte hain; performance difference ko workload/benchmark ke context mein evaluate karo.
+
+---
+
+### 144. What is model binding?
+
+Model binding HTTP request se values lekar action parameters/model properties populate karta hai. Sources include route values, query string, headers, form data and request body (attributes/configuration ke through).
+
+```csharp
+[HttpGet("{id:int}")]
+public IActionResult Get(int id, [FromQuery] bool includeDetails = false)
+```
+
+`id` route se aur `includeDetails` query string se bind ho sakta hai. Complex JSON body generally input formatter/System.Text.Json ke through deserialize hoti hai. Binding failure model state mein errors produce kar sakti hai.
+
+---
+
+### 145. What is model validation?
+
+Model validation check karta hai ki bound input business/API input rules satisfy karta hai ya nahi. Data annotations ya custom validators use kar sakte ho.
+
+```csharp
+public class CreateUserRequest
+{
+    [Required]
+    [EmailAddress]
+    public string Email { get; set; } = "";
+}
+```
+
+`[ApiController]` attribute ke saath invalid model state par ASP.NET Core automatically 400 response generate kar sakta hai (default behaviour). Validation security/business rules ka complete replacement nahi; domain rules service/domain layer mein bhi enforce hone chahiye.
+
+---
+
+### 146. What is the difference between filters and middleware?
+
+**Middleware** poori HTTP pipeline ke level par run hota hai; request ke broad concerns handle karta hai—exception handling, logging, authentication, CORS, etc. Ye MVC endpoint execute hone se pehle/baad operate kar sakta hai.
+
+**Filters** MVC/controller action pipeline ke andar run hote hain. Ye action arguments, action execution, result execution ya exception stages ko target kar sakte hain.
+
+Use middleware jab concern endpoint framework se independent ho. Use filters jab controller/action-specific behaviour chahiye, jaise action argument validation or result shaping.
+
+---
+
+### 147. Explain authorization filters, action filters and exception filters.
+
+MVC filters ke main types:
+- **Authorization filter:** Action execute hone se pehle authorization-related check. Modern apps mein policy-based authorization middleware/endpoint authorization preferred approach hai.
+- **Action filter:** Controller action ke before/after run; action arguments inspect/modify kar sakta hai.
+- **Exception filter:** MVC action execution ke context mein unhandled exceptions handle kar sakta hai. Ye middleware-level exception handler ka complete replacement nahi; middleware broader pipeline cover karta hai.
+
+Example: custom action filter request metadata validate kare. Global unhandled exceptions ke liye `UseExceptionHandler`/exception-handling middleware usually better.
+
+---
+
+### 148. What is content negotiation?
+
+Content negotiation client ke `Accept` header aur server ke available formatters ke basis par response representation select karne ka process hai.
+
+Example:
+- Client `Accept: application/json` bhejta hai → server JSON return karta hai.
+- Agar server requested media type produce nahi kar sakta, response behaviour configuration par depend karta hai (often 406 when configured to return 406).
+
+ASP.NET Core Web API commonly JSON output formatter use karta hai. Content negotiation API consumers ko representation request karne ka standard HTTP mechanism deta hai.
+
+---
+
+### 149. What is the difference between IActionResult, ActionResult`<T>`{=html} and IResult?
+
+- **`IActionResult`:** MVC controller action ka general result abstraction; `Ok()`, `NotFound()`, `BadRequest()` jaise different result types return kar sakta hai.
+- **`ActionResult<T>`:** Strongly typed success body (`T`) ke saath alternative HTTP results bhi return kar sakta hai; API metadata/readability better.
+- **`IResult`:** Minimal API result abstraction; `Results.Ok()`, `Results.NotFound()` etc. use hota hai.
+
+Example controller:
+```csharp
+public ActionResult<ProductDto> Get(int id)
+    => product is null ? NotFound() : Ok(product);
+```
+
+Controller APIs mein IActionResult/ActionResult<T>; Minimal APIs mein IResult/typed results common hain.
+
+---
+
+### 150. What is API versioning?
+
+API versioning se API contract evolve kar sakte ho without existing clients ko abruptly break kiye. Common approaches: URL segment (`/api/v1/products`), query string (`?api-version=1.0`), header or media type versioning.
+
+Example: v1 response mein `name` field, v2 mein redesigned representation. Dono versions ko defined deprecation/support policy ke saath maintain kar sakte ho.
+
+Versioning library/package and exact setup project ke ASP.NET Core version par depend karta hai. Version sirf tab introduce karo jab contract compatibility genuinely require karti ho; har internal implementation change ke liye new API version zaroori nahi.
+
+---
+
+### 151. How do you implement global exception handling?
+
+Global exception handling ka goal unhandled exceptions ko centrally log karna aur client ko consistent safe error response dena hai.
+
+Modern ASP.NET Core mein built-in exception handler use kar sakte ho:
+
+```csharp
+builder.Services.AddProblemDetails();
+var app = builder.Build();
+app.UseExceptionHandler();
+```
+
+Alternatively `IExceptionHandler` implementation register karke known exceptions ko map kar sakte ho. Example: `NotFoundException` -> 404, validation exception -> 400, unexpected exception -> 500.
+
+Client ko stack trace, SQL details ya secrets expose mat karo. Full exception server-side log karo with correlation/trace ID.
+
+---
+
+### 152. What is Problem Details in ASP.NET Core?
+
+Problem Details HTTP API errors ka standardised response format hai (RFC 9457; earlier RFC 7807). Ismein `type`, `title`, `status`, `detail`, `instance` jaise fields ho sakte hain, plus extension properties.
+
+Example:
+```json
+{
+  "type": "https://example.com/errors/not-found",
+  "title": "Resource not found",
+  "status": 404,
+  "detail": "Product 42 was not found"
+}
+```
+
+ASP.NET Core `AddProblemDetails()` and exception/status-code handling support provide karta hai. Benefit: clients ko predictable error schema milta hai, instead of every endpoint inventing a different format. Sensitive internal details expose nahi karne.
+
+---
+
+### 153. What is endpoint routing?
+
+Endpoint routing request URL + HTTP method + route constraints/metadata ke basis par matching endpoint select karta hai. `UseRouting()` matching endpoint determine karta hai; endpoint execution later `MapControllers()`, `MapGet()` etc. se hoti hai.
+
+```csharp
+app.UseRouting();
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapControllers();
+```
+
+Selected endpoint metadata ko authorization, CORS and other middleware inspect kar sakte hain. Isliye routing aur endpoint execution ke beech middleware placement important hota hai. Modern minimal hosting model kuch pipeline wiring automatically handle karta hai, but conceptual stages same hain.
+
+---
+
+### 154. How does attribute routing differ from conventional routing?
+
+**Attribute routing** route directly controller/action par attributes se define hota hai:
+
+```csharp
+[Route("api/products")]
+public class ProductsController : ControllerBase
+{
+    [HttpGet("{id:int}")]
+    public IActionResult Get(int id) => Ok();
+}
+```
+
+**Conventional routing** central pattern define karta hai, e.g. `{controller=Home}/{action=Index}/{id?}`. MVC applications mein conventional routing common hai; REST APIs mein attribute routing explicit URL design provide karti hai.
+
+Attribute routes constraints, HTTP verb and route templates ko action ke paas rakhti hain.
+
+---
+
+### 155. What is Kestrel?
+
+Kestrel ASP.NET Core ka cross-platform web server hai. Ye HTTP requests accept karta hai, connections manage karta hai aur ASP.NET Core request pipeline ko `HttpContext` provide karta hai.
+
+Kestrel directly internet-facing run ho sakta hai, ya IIS/Nginx/Apache/Azure Application Gateway jaise reverse proxy ke peeche host ho sakta hai. Reverse proxy TLS termination, load balancing, request filtering and forwarding handle kar sakta hai.
+
+Kestrel application server hai; controller/middleware business logic nahi—woh ASP.NET Core pipeline mein execute hoti hai.
+
+---
+
+### 156. What is a reverse proxy?
+
+Reverse proxy client aur backend application ke beech server-side intermediary hota hai. Client proxy ko request bhejta hai; proxy appropriate backend/Kestrel instance ko forward karta hai aur response client ko return karta hai.
+
+Common uses: TLS termination, load balancing, routing, compression, caching, request-size limits, security filtering and hiding internal topology.
+
+Example: Nginx/IIS/Azure Application Gateway public HTTPS request receive karke internal ASP.NET Core Kestrel service ko forward karta hai. Forwarded headers configure karna important hai taaki app original scheme/client information correctly samajh sake.
+
+---
+
+### 157. How does HTTPS termination work?
+
+HTTPS termination ka matlab TLS encryption reverse proxy/load balancer par decrypt hoti hai. Client proxy ke saath HTTPS connection establish karta hai; proxy internal backend ko HTTP ya separate HTTPS connection par request forward kar sakta hai.
+
+Benefits: certificate management centralise, TLS offload, backend routing simplify. Agar proxy-to-app network untrusted hai, internal hop ko bhi HTTPS/mTLS se secure karo.
+
+ASP.NET Core ko forwarded headers/proxy configuration correctly deni hoti hai; warna app request ko HTTP samajh sakti hai aur redirect/auth URL issues aa sakte hain. Trust only known proxies/networks.
+
+---
+
+### 158. What is CORS, and why is it enforced by browsers?
+
+CORS (Cross-Origin Resource Sharing) browser security mechanism hai. Browser JavaScript ko ek origin se doosre origin par response read karne se restrict karta hai unless target server suitable CORS headers return kare.
+
+Origin = scheme + host + port. `https://app.example.com` aur `https://api.example.com` different origins hain.
+
+ASP.NET Core:
+```csharp
+builder.Services.AddCors(options =>
+    options.AddPolicy("Frontend", p =>
+        p.WithOrigins("https://app.example.com")
+         .AllowAnyHeader()
+         .AllowAnyMethod()));
+app.UseCors("Frontend");
+```
+
+CORS authentication/authorization nahi hai, aur Postman/server-to-server calls ko browser CORS policy normally enforce nahi karti. Credentials use karte waqt wildcard origin allowed nahi hota.
+
+---
+
+### 159. What is rate limiting in ASP.NET Core?
+
+Rate limiting requests ki frequency/count ko defined policy ke under restrict karta hai. Purpose: abuse prevention, fair resource sharing, brute-force reduction and downstream protection.
+
+ASP.NET Core rate limiting middleware support karta hai. Common algorithms:
+- Fixed window: fixed time bucket mein max requests.
+- Sliding window: previous time interval ko segments mein track karta hai.
+- Token bucket: tokens replenish hote hain; burst allow kar sakta hai.
+- Concurrency limiter: simultaneous in-flight requests limit karta hai.
+
+Example:
+```csharp
+builder.Services.AddRateLimiter(options =>
+{
+    options.AddFixedWindowLimiter("api", o =>
+    {
+        o.PermitLimit = 100;
+        o.Window = TimeSpan.FromMinutes(1);
+    });
+});
+app.UseRateLimiter();
+```
+
+Policy ko endpoint par apply karo. Multi-instance deployment mein in-process limiter per instance hota hai, global quota ke liye gateway/distributed coordination chahiye.
+
+---
+
+### 160. How would you implement IP-based and user-based rate limiting?
+
+IP-based + user-based rate limiting ka design use case ke hisaab se banao:
+
+1. **IP partition:** Anonymous endpoints (login, forgot password) par client IP ke basis par partition. Proxy ke peeche ho toh trusted forwarded headers correctly configure karo; arbitrary `X-Forwarded-For` blindly trust mat karo.
+2. **User partition:** Authenticated request mein stable user ID/tenant ID se partition. Username/email ko raw key ke roop mein expose/log mat karo; normalise/hash if needed.
+3. **Policy choice:** Login/OTP endpoints par strict limits; read APIs par per-user quota; expensive report endpoint par concurrency limiter.
+4. **Response:** Limit exceed par HTTP 429 and optionally `Retry-After`.
+5. **Distributed deployment:** Built-in in-memory limiter har app instance par independent state rakhta hai. Global limit chahiye toh API gateway ya distributed counter/store (e.g. Redis with atomic operation) use karo.
+
+Interview point: NAT/shared office IP ke kaaran IP-only limits genuine users ko affect kar sakti hain. IP + account identity + device/risk signals ko carefully combine karo, aur lockout ko attacker ke liye account-denial weapon mat banao.
+
+---
