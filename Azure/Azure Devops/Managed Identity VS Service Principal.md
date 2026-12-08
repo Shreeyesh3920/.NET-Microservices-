@@ -115,21 +115,8 @@ RBAC ke through permission dene ke baad application Key Vault access kar sakti h
 
 ## **4. Quick comparison**
 
-**Azure DevOps → Azure ACR**
+<img width="987" height="325" alt="image" src="https://github.com/user-attachments/assets/47da79f3-ba32-4452-97dc-809e43ee9ff2" />
 
-**Azure DevOps**
-
-**Service Principal**
-
-**ACR**
-
-**Azure App Service → Azure Key Vault**
-
-**App Service**
-
-**Managed Identity**
-
-**Key Vault**
 
 **One-line summary:**
 
