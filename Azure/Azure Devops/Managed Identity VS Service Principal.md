@@ -41,8 +41,6 @@ Ab application ko manually client ID aur client secret manage nahi karna padta.
 
 **Important:** Managed Identity authentication provide karti hai, automatic permissions nahi. Permissions RBAC se milti hain.
 
-## **2. Notes for your&#x20;**`.md`**&#x20;file**
-
 # **Service Principal vs Managed Identity**
 
 ## **1. Service Principal**
