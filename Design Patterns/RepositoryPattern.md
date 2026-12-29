@@ -549,6 +549,52 @@ So are we adding another layer without a real benefit?
 - `DbContext` tracks entities and coordinates changes.
 - `SaveChangesAsync()` saves tracked changes and provides Unit-of-Work-like behavior.
 
+### Does Repository Pattern make it easier to switch database technology?
+
+Yes. This is another benefit of depending on a repository interface instead of using EF Core directly throughout the application.
+
+For example, the application service depends on:
+
+```csharp
+public class ProductService
+{
+    private readonly IProductRepository _repository;
+
+    public ProductService(IProductRepository repository)
+    {
+        _repository = repository;
+    }
+}
+```
+
+Today, the interface may be implemented using EF Core and SQL Server:
+
+```text
+IProductRepository
+       |
+       v
+SqlServerProductRepository (EF Core)
+       |
+       v
+SQL Server
+```
+
+If later you move to MongoDB or use Dapper, you can create another implementation:
+
+```text
+IProductRepository
+       |
+       v
+MongoProductRepository
+       |
+       v
+MongoDB
+```
+
+The service can continue using `IProductRepository`; you change the implementation and its Dependency Injection registration.
+
+**Important:** This does not mean switching databases is automatic or requires zero changes. If the new database has different query capabilities, transaction behavior, or data structure, the repository implementation (and possibly the interface) may need changes. The benefit is that those changes can be isolated mainly to the data-access layer instead of being spread throughout controllers and services.
+
 ### When is a custom repository useful?
 
 Use one when it adds real value, for example:
