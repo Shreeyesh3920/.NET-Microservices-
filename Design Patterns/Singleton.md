@@ -10,6 +10,7 @@
 **Hinglish:** Maan le application mein `AppSettings` ka ek hi shared object chahiye. Har jagah `new AppSettings()` karke alag objects create nahi karne. Singleton ensure karta hai ki class ka ek instance ho aur sab callers usi instance ko access karein.
 
 ## 2. Basic Singleton Implementation
+<img width="1046" height="345" alt="image" src="https://github.com/user-attachments/assets/c7f9dd66-94e9-4168-bab2-a94fbfb2263c" />
 
 ```csharp
 public sealed class AppSettings
