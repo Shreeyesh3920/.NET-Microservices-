@@ -1,162 +1,88 @@
-# Singleton Design Pattern in C# – Hinglish Notes
+# Singleton Design Pattern in C# — Basic and Thread-Safe (Lock)
+
+> Is note mein sirf do implementations hain: Basic Singleton aur Thread-safe Singleton using `lock`.
+> `Lazy<T>` aur Eager/Lazy initialization abhi scope mein nahi hain.
 
 ## 1. What is Singleton Pattern?
 
-**Definition:** Singleton is a creational design pattern that ensures a class has only one instance and provides a single, shared way to access that instance.
+**Definition:** Singleton is a creational design pattern that ensures a class has only one instance and provides a common access point to that instance.
 
-### Hinglish explanation
+**Hinglish:** Maan le application mein `AppSettings` ka ek hi shared object chahiye. Har jagah `new AppSettings()` karke alag objects create nahi karne. Singleton ensure karta hai ki class ka ek instance ho aur sab callers usi instance ko access karein.
 
-Suppose application mein ek aisa object chahiye jo baar-baar `new` karke create nahi hona chahiye. Humein poori application mein usi object ko reuse karna hai.
-
-Singleton pattern ensure karta hai ki class ka ek hi instance create ho aur jab bhi uski zaroorat pade, wahi existing instance mile.
-
-**Simple example:** Application-wide configuration/cache manager jaisa shared object.
-
----
-
-## 2. Why do we use Singleton?
-
-Imagine:
+## 2. Basic Singleton Implementation
 
 ```csharp
-var logger1 = new Logger();
-var logger2 = new Logger();
-var logger3 = new Logger();
-```
-
-Yahan 3 different objects create honge.
-
-Agar requirement hai ki application ke sab components same shared logger object use karein, toh Singleton useful ho sakta hai.
-
-```text
-Component A ──┐
-Component B ──┼──> Same Singleton Instance
-Component C ──┘
-```
-
-Benefits:
-
-- Avoids creating multiple instances of a shared object.
-- Provides one shared access point.
-- Can keep shared in-memory state in one place.
-- Useful when one application-level coordinator/resource is required.
-
-**Important:** Singleton automatically makes an application faster nahi bana deta. Use it only when one shared instance is actually required.
-
----
-
-## 3. Basic Singleton Implementation in C#
-
-A common thread-safe implementation uses `Lazy<T>`.
-
-```csharp
-public sealed class AppConfiguration
+public sealed class AppSettings
 {
-    private static readonly Lazy<AppConfiguration> _instance =
-        new Lazy<AppConfiguration>(() => new AppConfiguration());
+    private static AppSettings _instance;
 
-    private AppConfiguration()
+    private AppSettings()
     {
-        Console.WriteLine("AppConfiguration object created");
+        Console.WriteLine("AppSettings object created");
     }
 
-    public static AppConfiguration Instance
+    public static AppSettings Instance
     {
         get
         {
-            return _instance.Value;
+            if (_instance == null)
+            {
+                _instance = new AppSettings();
+            }
+
+            return _instance;
         }
     }
 
-    public void DisplayMessage()
+    public void Display()
     {
-        Console.WriteLine("Using shared configuration instance");
+        Console.WriteLine("Using AppSettings");
     }
 }
 ```
 
 ### Line-by-line explanation
 
-**1. `public sealed class AppConfiguration`**
+**`public sealed class AppSettings`**
+- `public`: Doosri classes is class ko access kar sakti hain.
+- `sealed`: Is class ko inherit nahi kar sakte. Singleton ke liye compulsory nahi, but inheritance prevent karta hai.
 
-- `public` means other classes can access this class.
-- `sealed` means another class cannot inherit from it.
-- Singleton ke liye `sealed` technically mandatory nahi hai, but inheritance se singleton behaviour ko accidentally complicate hone se rokta hai.
+**`private static AppSettings _instance;`**
+- `private`: Field sirf isi class ke andar accessible hai.
+- `static`: Field class-level hai. Iski ek shared copy hoti hai, har object ke andar alag copy nahi.
+- `AppSettings`: Field ka type hamari class hai.
+- `_instance`: Singleton object ka reference yahan store hoga.
 
-**2. `private static readonly Lazy<AppConfiguration> _instance`**
+**`static` kyun?** Humein ek shared reference chahiye. Static field class ki hoti hai, isliye object banaye bina access ho sakti hai.
 
-Is line mein 3 important keywords hain:
+**`private AppSettings()`**
+Constructor private hai, taaki doosri classes `new AppSettings()` karke object create na kar sakein. Object creation ka control isi class ke paas rahega.
 
-- `private`: Ye field sirf isi class ke andar accessible hai.
-- `static`: Ye field class-level hai, object-level nahi. Iski ek shared copy hoti hai, har object ke andar alag copy nahi.
-- `readonly`: Is field ko constructor/static initialization ke baad kisi doosri `Lazy<AppConfiguration>` object se reassign nahi kar sakte.
-- `Lazy<AppConfiguration>`: Actual `AppConfiguration` object ko tab create karta hai jab `.Value` first time access hoti hai.
+**`public static AppSettings Instance`**
+Ye public static property instance access karne ka entry point hai. Static hone ki wajah se property access karne ke liye pehle object banana zaroori nahi.
 
-**Why static?**
+**`if (_instance == null)`**
+Check karta hai ki object pehle create hua hai ya nahi. Null hai toh create karo; warna existing object return karo.
 
-Normally instance fields har object ke saath alag hote hain.
+**`_instance = new AppSettings();`**
+Actual object yahan create hota hai. Private constructor isi class ke andar call ho sakta hai.
 
-Lekin humein ek shared reference chahiye jo class ke sab callers ke liye same rahe. Isliye `static` use karte hain.
+**`return _instance;`**
+Caller ko existing instance ka reference milta hai.
 
-**Why readonly?**
-
-Taaki `_instance` reference ko baad mein accidentally kisi naye Lazy object se replace na kiya ja sake.
-
-**3. `new Lazy<AppConfiguration>(() => new AppConfiguration())`**
-
-- `Lazy<T>` object ko create karta hai.
-- Lambda `() => new AppConfiguration()` batati hai ki actual object kaise create karna hai.
-- Actual `AppConfiguration` object tab create hota hai jab `_instance.Value` first time access hoti hai.
-
-Isko **Lazy Initialization** kehte hain.
-
-**4. `private AppConfiguration()`**
-
-Constructor private hai.
-
-Iska matlab:
-
-```csharp
-var config = new AppConfiguration(); // Not allowed
-```
-
-Class ke bahar se `new` use karke object create nahi kar sakte.
-
-Object creation ki responsibility Singleton class ke paas hi rahegi.
-
-**5. `public static AppConfiguration Instance`**
-
-Ye public static property hai jiske through caller shared instance access karta hai.
-
-`static` hone ki wajah se property access karne ke liye object create karne ki zaroorat nahi.
-
-**6. `return _instance.Value;`**
-
-`.Value` actual `AppConfiguration` object return karti hai.
-
-First access par object create hota hai. Subsequent accesses par wahi object return hota hai.
-
-**7. `DisplayMessage()`**
-
-Ye normal instance method hai. Isko shared instance ke through call karenge.
-
----
-
-## 4. How to use Singleton?
+### How to use it
 
 ```csharp
 class Program
 {
     static void Main()
     {
-        var first = AppConfiguration.Instance;
-        var second = AppConfiguration.Instance;
+        AppSettings first = AppSettings.Instance;
+        AppSettings second = AppSettings.Instance;
 
-        first.DisplayMessage();
+        first.Display();
 
-        Console.WriteLine(
-            ReferenceEquals(first, second)
-        );
+        Console.WriteLine(ReferenceEquals(first, second));
     }
 }
 ```
@@ -164,102 +90,48 @@ class Program
 Output:
 
 ```text
-AppConfiguration object created
-Using shared configuration instance
+AppSettings object created
+Using AppSettings
 True
 ```
 
-### Hinglish explanation
+`ReferenceEquals(first, second)` check karta hai ki dono variables same object ko refer kar rahe hain ya nahi. `True` ka matlab dono same instance hain.
 
-- First call par `AppConfiguration.Instance` actual object create karta hai.
-- Second call par new object create nahi hota; same object return hota hai.
-- `ReferenceEquals(first, second)` check karta hai ki dono variables same object ko refer kar rahe hain ya nahi.
-- `True` ka matlab dono references same instance ko point kar rahe hain.
+### Important limitation: Basic Singleton is NOT thread-safe
 
----
-
-## 5. Why is `Lazy<T>` used? Is it mandatory?
-
-No. `Lazy<T>` Singleton pattern ki mandatory requirement nahi hai.
-
-It is used for **lazy initialization** and thread-safe creation.
-
-### Without Lazy<T> – eager initialization
-
-```csharp
-public sealed class AppConfiguration
-{
-    private static readonly AppConfiguration _instance =
-        new AppConfiguration();
-
-    private AppConfiguration()
-    {
-    }
-
-    public static AppConfiguration Instance => _instance;
-}
-```
-
-Here, the instance is initialized when the type is initialized, rather than waiting for the first `Instance` property access.
-
-### With Lazy<T>
-
-```csharp
-private static readonly Lazy<AppConfiguration> _instance =
-    new Lazy<AppConfiguration>(() => new AppConfiguration());
-
-public static AppConfiguration Instance => _instance.Value;
-```
-
-Here, the actual `AppConfiguration` object is created only when `.Value` is first accessed.
-
-By default, `Lazy<T>` uses thread-safe initialization.
-
-**Hinglish:** Agar object expensive hai aur ho sakta hai ki application usko use hi na kare, toh lazy initialization unnecessary early object creation avoid kar sakti hai.
-
----
-
-## 6. What is Thread Safety and why does Singleton need it?
-
-**Thread safety means multiple threads can access shared code/data without causing incorrect results or race conditions.**
-
-Imagine two threads request the Singleton instance at exactly the same time.
-
-Without thread-safe initialization, both threads could see `instance == null` and create separate objects.
+Single-threaded situation mein ye implementation ek instance return karega. Lekin multiple threads same time par `Instance` access karein, toh race condition ho sakti hai.
 
 ```text
-Thread 1                 Thread 2
-   |                        |
-   v                        v
-instance == null?       instance == null?
-   |                        |
-   v                        v
-Create Object A         Create Object B
+Thread 1                         Thread 2
+   |                                |
+   v                                v
+Checks _instance == null       Checks _instance == null
+   |                                |
+   v                                v
+Gets true                         Gets true
+   |                                |
+   v                                v
+Creates Object A                 Creates Object B
 ```
 
-Now two objects exist, which breaks the Singleton requirement.
+Dono threads null check pass kar sakte hain aur do objects create ho sakte hain. Is problem ko **race condition** kehte hain.
 
-`Lazy<T>` with its default thread-safe mode handles safe initialization.
+## 3. Thread-Safe Singleton Using `lock`
 
-**Important:** Thread-safe creation does not automatically make all properties and methods of the Singleton thread-safe. If multiple threads modify shared mutable data, that data still needs appropriate synchronization.
-
----
-
-## 7. Singleton using lock – another implementation
-
-You may also see the lock-based approach in interviews.
+Ab isi implementation ko `lock` se protect karte hain.
 
 ```csharp
-public sealed class AppConfiguration
+public sealed class AppSettings
 {
-    private static AppConfiguration _instance;
+    private static AppSettings _instance;
     private static readonly object _lock = new object();
 
-    private AppConfiguration()
+    private AppSettings()
     {
+        Console.WriteLine("AppSettings object created");
     }
 
-    public static AppConfiguration Instance
+    public static AppSettings Instance
     {
         get
         {
@@ -267,7 +139,7 @@ public sealed class AppConfiguration
             {
                 if (_instance == null)
                 {
-                    _instance = new AppConfiguration();
+                    _instance = new AppSettings();
                 }
 
                 return _instance;
@@ -277,147 +149,119 @@ public sealed class AppConfiguration
 }
 ```
 
-### Important explanation
+### Line-by-line explanation
 
-- `_instance` stores the single object reference.
-- `_lock` is a shared lock object.
-- `lock` allows only one thread at a time to execute the protected block.
-- `if (_instance == null)` ensures the object is created only once.
-- Later calls return the existing object.
+**`private static AppSettings _instance;`**
+Ye shared reference hai jisme Singleton object store hoga.
 
-**Why is `_lock` static?**
+**`private static readonly object _lock = new object();`**
+- `private`: Lock object sirf isi class ke andar accessible hai.
+- `static`: Sab threads ke liye ek hi shared lock object hona chahiye.
+- `readonly`: `_lock` ko baad mein kisi doosre object se replace nahi kar sakte.
+- `object`: C# ka `lock` kisi object ke monitor lock ko use karta hai.
+- `new object()`: Ek lock object create karta hai.
 
-Because the lock must be shared by all callers. If each caller had a different lock object, they would not block one another.
+**`_lock` static kyun?** Sab threads ko same lock object par synchronize karna hai. Agar har caller ke paas alag lock object hota, toh threads ek doosre ko block nahi karte.
 
-**Which implementation should I prefer?**
+**`lock (_lock)`**
+Ek time par sirf ek thread protected block execute kar sakta hai. Jo thread lock acquire nahi kar pata, woh wait karta hai.
 
-For a normal C# Singleton, `Lazy<T>` is a simple and readable thread-safe option. Know the `lock` approach too because interviewers may ask how to implement thread safety manually.
+**`if (_instance == null)`**
+Lock ke andar check karte hain ki instance already create hua hai ya nahi.
 
----
+**`_instance = new AppSettings();`**
+Agar instance nahi hai, toh object create karke shared field mein store kar dete hain.
 
-## 8. Where is Singleton used in real applications?
+**`return _instance;`**
+Existing instance return hota hai. Return hone par `lock` automatically release ho jaata hai.
 
-Use Singleton when one shared instance is genuinely appropriate.
+### Thread flow
 
-Examples:
-
-1. **Application configuration provider:** One shared object exposes loaded application configuration.
-2. **In-memory cache manager:** One shared cache service manages application-level cached values.
-3. **Logging service:** A shared logging service can coordinate access to logging infrastructure.
-4. **Application-wide coordinator:** One object manages a shared process-level resource.
-
-### Important .NET example: Dependency Injection
-
-In ASP.NET Core, we often do not manually implement the Singleton pattern. We register a service with Singleton lifetime:
-
-```csharp
-builder.Services.AddSingleton<IAppCache, AppCache>();
+```text
+Thread 1                 Thread 2
+   |                        |
+   v                        v
+Acquire lock             Wait for lock
+   |
+   v
+_instance == null?
+   |
+   v
+Create instance
+   |
+   v
+Release lock
+                            |
+                            v
+                         Acquire lock
+                            |
+                            v
+                       _instance == null?
+                            |
+                            v
+                       No — instance exists
+                            |
+                            v
+                       Return same instance
 ```
 
-This tells the built-in DI container to provide the same service instance whenever that service is requested from that service provider.
+## 4. Basic Singleton vs Lock-Based Singleton
 
-Example:
-
-```csharp
-public interface IAppCache
-{
-    void Set(string key, string value);
-    string Get(string key);
-}
-
-public class AppCache : IAppCache
-{
-    private readonly Dictionary<string, string> _data = new();
-
-    public void Set(string key, string value)
-    {
-        _data[key] = value;
-    }
-
-    public string Get(string key)
-    {
-        return _data.TryGetValue(key, out var value)
-            ? value
-            : null;
-    }
-}
-```
-
-Registration:
-
-```csharp
-builder.Services.AddSingleton<IAppCache, AppCache>();
-```
-
-Now the DI container manages the shared instance.
-
-**Thread-safety warning:** This simple `Dictionary` example is not safe for concurrent writes. A real shared cache must use thread-safe storage or synchronization, such as `ConcurrentDictionary`, where appropriate.
-
-### Singleton vs Scoped vs Transient in ASP.NET Core DI
-
-| Lifetime | Instance behavior |
+| Basic Singleton | Lock-Based Singleton |
 |---|---|
-| Singleton | Same instance for the lifetime of the service provider |
-| Scoped | One instance per DI scope; in a typical web API, one per HTTP request |
-| Transient | A new instance each time it is requested from the container |
+| Uses a null check | Uses `lock` plus a null check |
+| Simple implementation | Synchronizes instance creation |
+| Not thread-safe | Thread-safe initialization |
+| Concurrent calls can create multiple instances | Concurrent calls cannot create multiple instances through this property |
 
-Example:
+## 5. Interview Questions
 
-```csharp
-builder.Services.AddSingleton<IService, MyService>();
-builder.Services.AddScoped<IService, MyService>();
-builder.Services.AddTransient<IService, MyService>();
-```
+**Q1. What is Singleton Pattern?**
 
-**Important real-world warning:**
+Singleton is a creational design pattern that ensures a class has only one instance and provides a common access point to it.
 
-Do not register EF Core `DbContext` as Singleton. `DbContext` is generally registered as Scoped because it is designed for a unit-of-work/request scope and is not thread-safe. Also, a Singleton service should not directly capture a Scoped dependency such as a request-scoped `DbContext`.
+**Q2. Why is the constructor private?**
 
----
+To prevent other classes from creating instances directly using the `new` keyword.
 
-## 9. Singleton vs Static Class
+**Q3. Why is the instance field static?**
 
-This is a common interview comparison.
+Because the instance reference must be shared at class level and accessible without creating an object first.
 
-| Static Class | Singleton |
-|---|---|
-| Cannot be instantiated | Has one instance |
-| Access members through class name | Access instance through a property/method or DI |
-| Cannot implement instance-based interfaces | Can implement interfaces |
-| Cannot be passed as an instance dependency | Can be injected as a dependency |
-| No instance lifecycle to manage | Instance lifecycle can be managed |
+**Q4. Why do we need `lock` in Singleton?**
 
-### Example
+Without synchronization, two threads may both see the instance as null and create separate objects. `lock` allows only one thread at a time to execute the initialization block.
 
-Static:
+**Q5. Why is the lock object static?**
 
-```csharp
-public static class MathHelper
-{
-    public static int Add(int a, int b)
-    {
-        return a + b;
-    }
-}
-```
+All threads must synchronize on the same lock object. If each thread used a different lock object, they would not block one another.
 
-Singleton:
+**Q6. Is the basic null-check Singleton thread-safe?**
 
-```csharp
-public sealed class AppConfiguration
-{
-    private static readonly Lazy<AppConfiguration> _instance =
-        new(() => new AppConfiguration());
+No. Two threads can check for null at the same time and both create an instance.
 
-    private AppConfiguration()
-    {
-    }
+**Q7. Does `lock` make every method of the Singleton thread-safe?**
 
-    public static AppConfiguration Instance => _instance.Value;
-}
-```
+No. In this example, `lock` protects instance initialization. If multiple threads modify shared data inside other methods, that data may need its own synchronization.
 
-**Hinglish:** Static class mein object hi nahi hota. Singleton mein actual object hota hai, bas us object ka ek hi instance maintain kiya jaata hai.
+**Q8. What is a race condition?**
+
+A race condition happens when the result depends on the timing or order of multiple threads accessing shared data.
+
+## 6. Quick Revision
+
+- **Singleton:** One instance of a class.
+- **Private constructor:** Prevents outside code from directly creating objects.
+- **Static instance field:** Holds one shared reference.
+- **Static property:** Gives callers access to the shared instance.
+- **Basic implementation:** Uses a null check, but is not thread-safe.
+- **Race condition:** Multiple threads may pass the null check at the same time.
+- **`lock`:** Allows only one thread at a time inside the protected block.
+- **Static lock object:** Ensures all threads synchronize using the same lock.
+
+### Interview-ready answer
+
+"To implement Singleton in C#, I use a private constructor, a static instance field and a public static property to expose the instance. A simple null check is not thread-safe because two threads can create separate instances concurrently. To prevent that, I use a shared static lock object and put the null check and object creation inside a `lock` block."
 
 ---
 
