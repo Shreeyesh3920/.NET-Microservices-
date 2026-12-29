@@ -1,75 +1,75 @@
 # Singleton Design Pattern in C# — Basic and Thread-Safe (Lock)
-
-> Is note mein sirf do implementations hain: Basic Singleton aur Thread-safe Singleton using `lock`.
-> `Lazy<T>` aur Eager/Lazy initialization abhi scope mein nahi hain.
-
 ## 1. What is Singleton Pattern?
 
 **Definition:** Singleton is a creational design pattern that ensures a class has only one instance and provides a common access point to that instance.
 
-**Hinglish:** Maan le application mein `AppSettings` ka ek hi shared object chahiye. Har jagah `new AppSettings()` karke alag objects create nahi karne. Singleton ensure karta hai ki class ka ek instance ho aur sab callers usi instance ko access karein.
-
-## 2. Basic Singleton Implementation
+**Hinglish:** Maan le application mein `Singleton` class ka ek hi object chahiye. Har baar `new Singleton()` karke naya object create nahi karna. Isliye constructor private rakhte hain aur object access karne ke liye ek public static method dete hain.
 <img width="1046" height="345" alt="image" src="https://github.com/user-attachments/assets/c7f9dd66-94e9-4168-bab2-a94fbfb2263c" />
 
+## 2. Basic Singleton in C#
+
 ```csharp
-public sealed class AppSettings
+public class Singleton
 {
-    private static AppSettings _instance;
+    private static Singleton instance;
 
-    private AppSettings()
-    {
-        Console.WriteLine("AppSettings object created");
-    }
+    private Singleton() { }
 
-    public static AppSettings Instance
+    public static Singleton GetInstance()
     {
-        get
+        if (instance == null)
         {
-            if (_instance == null)
-            {
-                _instance = new AppSettings();
-            }
-
-            return _instance;
+            instance = new Singleton();
         }
-    }
 
-    public void Display()
-    {
-        Console.WriteLine("Using AppSettings");
+        return instance;
     }
 }
 ```
 
 ### Line-by-line explanation
 
-**`public sealed class AppSettings`**
-- `public`: Doosri classes is class ko access kar sakti hain.
-- `sealed`: Is class ko inherit nahi kar sakte. Singleton ke liye compulsory nahi, but inheritance prevent karta hai.
+**`public class Singleton`**
 
-**`private static AppSettings _instance;`**
-- `private`: Field sirf isi class ke andar accessible hai.
-- `static`: Field class-level hai. Iski ek shared copy hoti hai, har object ke andar alag copy nahi.
-- `AppSettings`: Field ka type hamari class hai.
-- `_instance`: Singleton object ka reference yahan store hoga.
+Hamari class. Is class ka sirf ek instance maintain karna hai.
 
-**`static` kyun?** Humein ek shared reference chahiye. Static field class ki hoti hai, isliye object banaye bina access ho sakti hai.
+**`private static Singleton instance;`**
 
-**`private AppSettings()`**
-Constructor private hai, taaki doosri classes `new AppSettings()` karke object create na kar sakein. Object creation ka control isi class ke paas rahega.
+- `private`: Is variable ko class ke bahar directly access nahi kar sakte.
+- `static`: Variable class ka hai, kisi individual object ka nahi. Isliye ek shared reference rahega.
+- `Singleton`: Variable ka type bhi `Singleton` class hi hai.
+- `instance`: Is variable mein created object ka reference store hoga.
 
-**`public static AppSettings Instance`**
-Ye public static property instance access karne ka entry point hai. Static hone ki wajah se property access karne ke liye pehle object banana zaroori nahi.
+**`private Singleton() { }`**
 
-**`if (_instance == null)`**
-Check karta hai ki object pehle create hua hai ya nahi. Null hai toh create karo; warna existing object return karo.
+Constructor private hai. Isliye class ke bahar ye allowed nahi hoga:
 
-**`_instance = new AppSettings();`**
-Actual object yahan create hota hai. Private constructor isi class ke andar call ho sakta hai.
+```csharp
+Singleton obj = new Singleton(); // Error: constructor is inaccessible
+```
 
-**`return _instance;`**
-Caller ko existing instance ka reference milta hai.
+Object creation sirf isi class ke andar ho sakta hai.
+
+**`public static Singleton GetInstance()`**
+
+Ye method object return karega.
+
+- `public`: Doosri classes is method ko call kar sakti hain.
+- `static`: Method ko call karne ke liye pehle Singleton object banana nahi padega.
+- `Singleton`: Method ka return type.
+- `GetInstance()`: Method ka naam.
+
+**`if (instance == null)`**
+
+Check karta hai ki instance pehle create hua hai ya nahi.
+
+**`instance = new Singleton();`**
+
+Agar instance null hai, toh naya object create karke `instance` variable mein store karte hain.
+
+**`return instance;`**
+
+Existing instance return hota hai. Agli baar method call karoge toh naya object create nahi hoga, same object return hoga.
 
 ### How to use it
 
@@ -78,12 +78,10 @@ class Program
 {
     static void Main()
     {
-        AppSettings first = AppSettings.Instance;
-        AppSettings second = AppSettings.Instance;
+        Singleton obj1 = Singleton.GetInstance();
+        Singleton obj2 = Singleton.GetInstance();
 
-        first.Display();
-
-        Console.WriteLine(ReferenceEquals(first, second));
+        Console.WriteLine(ReferenceEquals(obj1, obj2));
     }
 }
 ```
@@ -91,129 +89,118 @@ class Program
 Output:
 
 ```text
-AppSettings object created
-Using AppSettings
 True
 ```
 
-`ReferenceEquals(first, second)` check karta hai ki dono variables same object ko refer kar rahe hain ya nahi. `True` ka matlab dono same instance hain.
+`ReferenceEquals()` check karta hai ki dono variables same object ko refer kar rahe hain ya nahi. `True` means same instance.
 
-### Important limitation: Basic Singleton is NOT thread-safe
+## 3. Is the basic Singleton thread-safe?
 
-Single-threaded situation mein ye implementation ek instance return karega. Lekin multiple threads same time par `Instance` access karein, toh race condition ho sakti hai.
+**No.** Ye basic implementation multiple threads ke liye thread-safe nahi hai.
+
+Maan le Thread 1 aur Thread 2 same time par `GetInstance()` call karte hain:
 
 ```text
-Thread 1                         Thread 2
-   |                                |
-   v                                v
-Checks _instance == null       Checks _instance == null
-   |                                |
-   v                                v
-Gets true                         Gets true
-   |                                |
-   v                                v
-Creates Object A                 Creates Object B
+Thread 1                     Thread 2
+   |                            |
+   v                            v
+instance == null?          instance == null?
+   |                            |
+   v                            v
+Yes                          Yes
+   |                            |
+   v                            v
+Creates Object A            Creates Object B
 ```
 
-Dono threads null check pass kar sakte hain aur do objects create ho sakte hain. Is problem ko **race condition** kehte hain.
+Dono threads null check kar sakte hain before either thread assigns the instance. Isliye do objects create ho sakte hain.
 
-## 3. Thread-Safe Singleton Using `lock`
+Is problem ko **race condition** kehte hain.
 
-Ab isi implementation ko `lock` se protect karte hain.
+## 4. Thread-Safe Singleton using `lock`
+
+Ab same simple code mein `lock` add karte hain:
 
 ```csharp
-public sealed class AppSettings
+public class Singleton
 {
-    private static AppSettings _instance;
-    private static readonly object _lock = new object();
+    private static Singleton instance;
+    private static readonly object lockObject = new object();
 
-    private AppSettings()
-    {
-        Console.WriteLine("AppSettings object created");
-    }
+    private Singleton() { }
 
-    public static AppSettings Instance
+    public static Singleton GetInstance()
     {
-        get
+        lock (lockObject)
         {
-            lock (_lock)
+            if (instance == null)
             {
-                if (_instance == null)
-                {
-                    _instance = new AppSettings();
-                }
-
-                return _instance;
+                instance = new Singleton();
             }
+
+            return instance;
         }
     }
 }
 ```
 
-### Line-by-line explanation
+### Kya change kiya?
 
-**`private static AppSettings _instance;`**
-Ye shared reference hai jisme Singleton object store hoga.
+Sirf ek shared lock object add kiya aur `if` check + object creation ko `lock` ke andar rakha.
 
-**`private static readonly object _lock = new object();`**
-- `private`: Lock object sirf isi class ke andar accessible hai.
-- `static`: Sab threads ke liye ek hi shared lock object hona chahiye.
-- `readonly`: `_lock` ko baad mein kisi doosre object se replace nahi kar sakte.
-- `object`: C# ka `lock` kisi object ke monitor lock ko use karta hai.
-- `new object()`: Ek lock object create karta hai.
+**`private static readonly object lockObject = new object();`**
 
-**`_lock` static kyun?** Sab threads ko same lock object par synchronize karna hai. Agar har caller ke paas alag lock object hota, toh threads ek doosre ko block nahi karte.
+- `private`: Lock variable sirf class ke andar accessible hai.
+- `static`: Sab threads same lock object use karenge.
+- `readonly`: `lockObject` reference ko baad mein kisi doosre object se assign nahi kar sakte.
+- `object`: C# `lock` statement ko ek object ke saath use karte hain.
+- `new object()`: Lock karne ke liye ek object create kiya.
 
-**`lock (_lock)`**
-Ek time par sirf ek thread protected block execute kar sakta hai. Jo thread lock acquire nahi kar pata, woh wait karta hai.
+**`lock (lockObject)`**
 
-**`if (_instance == null)`**
-Lock ke andar check karte hain ki instance already create hua hai ya nahi.
+Ek time par sirf ek thread is block ke andar execute kar sakta hai. Agar Thread 1 lock le chuka hai, Thread 2 wait karega.
 
-**`_instance = new AppSettings();`**
-Agar instance nahi hai, toh object create karke shared field mein store kar dete hain.
+**Lock ke andar `if (instance == null)`**
 
-**`return _instance;`**
-Existing instance return hota hai. Return hone par `lock` automatically release ho jaata hai.
+Thread ko lock milne ke baad check hota hai ki instance already create hua hai ya nahi. Pehla thread object create karega. Wait kar raha doosra thread baad mein aayega, instance already set milega aur wahi return karega.
 
 ### Thread flow
 
 ```text
-Thread 1                 Thread 2
-   |                        |
-   v                        v
-Acquire lock             Wait for lock
+Thread 1                     Thread 2
+   |                            |
+   v                            v
+Acquires lock                Waits
    |
    v
-_instance == null?
+instance == null?
    |
    v
-Create instance
+Creates instance
    |
    v
-Release lock
-                            |
-                            v
-                         Acquire lock
-                            |
-                            v
-                       _instance == null?
-                            |
-                            v
-                       No — instance exists
-                            |
-                            v
-                       Return same instance
+Exits lock
+                                |
+                                v
+                            Acquires lock
+                                |
+                                v
+                         instance == null?
+                                |
+                                v
+                         No — already created
+                                |
+                                v
+                         Returns same instance
 ```
 
-## 4. Basic Singleton vs Lock-Based Singleton
+## 5. Basic vs Thread-Safe Singleton
 
-| Basic Singleton | Lock-Based Singleton |
+| Basic Singleton | Singleton with `lock` |
 |---|---|
-| Uses a null check | Uses `lock` plus a null check |
-| Simple implementation | Synchronizes instance creation |
-| Not thread-safe | Thread-safe initialization |
-| Concurrent calls can create multiple instances | Concurrent calls cannot create multiple instances through this property |
+| Uses only `if (instance == null)` | Uses `lock` around the null check |
+| Simple, but not thread-safe | Thread-safe instance initialization |
+| Multiple threads may create multiple objects | Only one thread at a time can perform initialization |
 
 ## 5. Interview Questions
 
